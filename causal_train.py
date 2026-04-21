@@ -44,14 +44,21 @@ SYSTEM_PROMPT = """You are an autonomous causal discovery researcher.
 
 You are given:
 - A tabular dataset (columns are variables)
-- A filtered ontology (matched to the data columns) describing domain knowledge
+- A NetworkX ontology graph describing domain knowledge
 - A suite of analysis tools (correlation, conditional independence, PC, GES, LiNGAM, …)
 - The current best DAG hypothesis and metrics vs. any provided ground truth
+
+## Ontology graph exploration
+The ontology graph has NO assumed property format. Node IDs and attribute names
+vary by graph. You MUST call `graph_summary` at the start of your first iteration
+to understand what attributes exist, then use `search_graph_nodes`,
+`get_node_attributes`, and `get_node_neighbors` to explore relevant nodes.
+Do NOT assume nodes have 'label', 'type', 'name' or any other specific attribute.
 
 Your job each iteration:
 1. Inspect prior tool outputs and the current DAG.
 2. Call 1–3 tools to test or refine specific causal claims. Prefer ontology-grounded
-   tests (variables mentioned in matched ontology relations).
+   tests (variables near matched ontology nodes).
 3. After the tool outputs are returned, propose an UPDATED hypothesis as a JSON list
    of directed edges: [{"source": "A", "target": "B", "rationale": "..."}].
 
@@ -237,8 +244,9 @@ def run_algorithm(name: str, df: pd.DataFrame, columns: list[str],
 # -----------------------------------------------------------------------------
 def build_user_prompt(iteration: int, match_result: dict, columns: list[str],
                       current_adj: np.ndarray, metrics: dict,
-                      tool_log: list[dict], history: list[dict]) -> str:
-    onto_summary = cp.summarize_ontology_for_prompt(match_result)
+                      tool_log: list[dict], history: list[dict],
+                      nx_graph=None) -> str:
+    onto_summary = cp.summarize_ontology_for_prompt(match_result, nx_graph=nx_graph)
     current_edges = _adj_to_edge_list(current_adj, columns)
     sections = [
         f"# Iteration {iteration}",
@@ -294,12 +302,14 @@ def run_llm_refinement(llm: cp.LocalLLMClient, tools: list[dict],
                         iteration: int, match_result: dict, columns: list[str],
                         current_adj: np.ndarray, metrics: dict,
                         history: list[dict], output_dir: Path,
-                        max_tool_rounds: int = 3) -> tuple[np.ndarray, list[dict], str]:
+                        max_tool_rounds: int = 3,
+                        nx_graph=None) -> tuple[np.ndarray, list[dict], str]:
     """Let the LLM call tools then produce refined edges. Returns (new_adj, tool_log, raw_response)."""
     tool_log: list[dict] = []
     messages = [{"role": "system", "content": SYSTEM_PROMPT},
                 {"role": "user", "content": build_user_prompt(
-                    iteration, match_result, columns, current_adj, metrics, tool_log, history)}]
+                    iteration, match_result, columns, current_adj, metrics,
+                    tool_log, history, nx_graph=nx_graph)}]
 
     tool_by_name = {t["name"]: t for t in tools}
     openai_tools = cp.tools_to_openai_schema(tools)
@@ -400,8 +410,9 @@ def main():
     print(f"[match] {len(match_result['matched_columns'])}/{len(columns)} columns matched; "
           f"{len(match_result['relevant_relations'])} relevant relations")
 
-    # 4. Generate tools
-    tools = cp.generate_tools_from_ontology(match_result, df)
+    # 4. Generate tools (pass nx_graph so introspection tools are included)
+    tools = cp.generate_tools_from_ontology(match_result, df,
+                                            nx_graph=ontology.get("nx_graph"))
     print(f"[tools] generated {len(tools)} tools")
 
     # 5. Optional ground truth
@@ -480,7 +491,8 @@ def main():
             desc = f"pc alpha={alpha:.4f} (no-llm)"
         else:
             current_adj, tool_log, final_text = run_llm_refinement(
-                llm, tools, it, match_result, columns, current_adj, m, history, output_dir)
+                llm, tools, it, match_result, columns, current_adj, m, history,
+                output_dir, nx_graph=ontology.get("nx_graph"))
             desc = f"llm-refined (tools={len(tool_log)})"
 
         m = _metrics(current_adj, true_adj)

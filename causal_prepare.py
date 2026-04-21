@@ -36,11 +36,58 @@ def _label_for_uri(uri: str) -> str:
     return frag or uri
 
 
+def _build_nx_raw_summary(g: "nx.Graph | None") -> dict:
+    """Inspect the actual graph and return a format-agnostic summary.
+
+    Does not assume any attribute names — reports what's actually present.
+    """
+    if g is None:
+        return {
+            "node_count": 0,
+            "edge_count": 0,
+            "node_attribute_keys": [],
+            "edge_attribute_keys": [],
+            "sample_nodes": [],
+            "sample_edges": [],
+            "is_directed": False,
+        }
+
+    node_attr_keys: set[str] = set()
+    edge_attr_keys: set[str] = set()
+    for _, attrs in g.nodes(data=True):
+        node_attr_keys.update(attrs.keys())
+    for _, _, attrs in g.edges(data=True):
+        edge_attr_keys.update(attrs.keys())
+
+    sample_nodes = []
+    for nid, attrs in list(g.nodes(data=True))[:5]:
+        sample_nodes.append({"node_id": str(nid), "attrs": dict(attrs)})
+
+    sample_edges = []
+    for u, v, attrs in list(g.edges(data=True))[:5]:
+        sample_edges.append({"source": str(u), "target": str(v), "attrs": dict(attrs)})
+
+    return {
+        "node_count": g.number_of_nodes(),
+        "edge_count": g.number_of_edges(),
+        "node_attribute_keys": sorted(node_attr_keys),
+        "edge_attribute_keys": sorted(edge_attr_keys),
+        "sample_nodes": sample_nodes,
+        "sample_edges": sample_edges,
+        "is_directed": g.is_directed(),
+    }
+
+
 def load_ontology(trig_paths: list[str] | None = None,
                   nx_paths: list[str] | None = None) -> dict:
     """Load ontology from RDF (.ttl/.trig) and NetworkX (.graphml/.gexf/.json) files.
 
-    Returns a dict with keys: entities, relations, nx_graph, rdf_graph, raw_triples.
+    The NetworkX graph is preserved verbatim — all original node/edge attributes
+    are kept intact, and no property names are assumed. Inspect via the returned
+    `nx_raw_summary` dict (built by iterating the actual graph).
+
+    Returns a dict with keys: entities, relations, nx_graph, rdf_graph,
+    raw_triples, nx_raw_summary.
     """
     trig_paths = list(trig_paths or [])
     nx_paths = list(nx_paths or [])
@@ -167,7 +214,7 @@ def load_ontology(trig_paths: list[str] | None = None,
         if g is None:
             continue
 
-        # Merge into combined graph
+        # Merge into combined graph — keep raw attributes verbatim.
         if nx_graph is None:
             nx_graph = nx.DiGraph() if g.is_directed() else nx.DiGraph(g)
             if not g.is_directed():
@@ -182,27 +229,25 @@ def load_ontology(trig_paths: list[str] | None = None,
             nx_graph.add_nodes_from(g.nodes(data=True))
             nx_graph.add_edges_from(g.edges(data=True))
 
+        # Populate RDF-compatible `entities` list using only raw attrs —
+        # no assumed property names. The agent explores the raw graph via
+        # introspection tools, not this list.
         for n, attrs in g.nodes(data=True):
             key = str(n)
-            label = attrs.get("label", _label_for_uri(key))
-            etype = attrs.get("type", attrs.get("class", "Node"))
             if key not in entities:
                 entities[key] = {
                     "uri": key,
-                    "label": label,
-                    "type": etype,
                     "properties": dict(attrs),
                 }
             else:
                 entities[key]["properties"].update(attrs)
 
+        # Relations list stays for RDF-compat callers, but we do not invent
+        # a label/type when the raw edge has none.
         for u, v, attrs in g.edges(data=True):
-            relations.append({
-                "source": str(u),
-                "target": str(v),
-                "label": attrs.get("label", attrs.get("type", "related_to")),
-                "type": attrs.get("type", "nx_edge"),
-            })
+            rel = {"source": str(u), "target": str(v)}
+            rel.update(dict(attrs))
+            relations.append(rel)
 
     # Build nx_graph from RDF if missing
     if nx_graph is None and (entities or relations):
@@ -210,8 +255,8 @@ def load_ontology(trig_paths: list[str] | None = None,
         for uri, ent in entities.items():
             nx_graph.add_node(uri, **{k: v for k, v in ent.items() if k != "properties"})
         for rel in relations:
-            nx_graph.add_edge(rel["source"], rel["target"],
-                              label=rel.get("label", ""), type=rel.get("type", ""))
+            edge_attrs = {k: v for k, v in rel.items() if k not in ("source", "target")}
+            nx_graph.add_edge(rel["source"], rel["target"], **edge_attrs)
 
     return {
         "entities": list(entities.values()),
@@ -219,6 +264,7 @@ def load_ontology(trig_paths: list[str] | None = None,
         "nx_graph": nx_graph,
         "rdf_graph": rdf_graph,
         "raw_triples": raw_triples,
+        "nx_raw_summary": _build_nx_raw_summary(nx_graph),
     }
 
 
@@ -233,20 +279,13 @@ def match_data_to_ontology(df: pd.DataFrame, ontology: dict,
                            fuzzy_threshold: float = 0.6) -> dict:
     """Match CSV columns to ontology entities.
 
-    Uses exact label/URI-fragment match then difflib fuzzy matching.
-    Returns matched_columns, unmatched_columns, relevant entities/relations,
-    and a filtered ontology subgraph.
+    Does NOT assume any specific attribute names on nodes. Searches node IDs
+    and all string attribute values for matches. Returns matched_columns,
+    unmatched_columns, relevant entities/relations, and a filtered subgraph.
     """
+    nx_graph = ontology.get("nx_graph")
     entities = ontology.get("entities", []) or []
     relations = ontology.get("relations", []) or []
-
-    # Build lookup of normalized keys → entity
-    entity_keys: list[tuple[str, dict]] = []
-    for ent in entities:
-        keys = {_norm(ent.get("label", "")), _norm(_label_for_uri(ent.get("uri", "")))}
-        keys.discard("")
-        for k in keys:
-            entity_keys.append((k, ent))
 
     matched: dict[str, dict] = {}
     unmatched: list[str] = []
@@ -257,37 +296,77 @@ def match_data_to_ontology(df: pd.DataFrame, ontology: dict,
             unmatched.append(col)
             continue
 
-        # Exact
-        exact = next((ent for k, ent in entity_keys if k == col_key), None)
-        if exact is not None:
-            matched[col] = exact
-            continue
-
-        # Fuzzy via difflib
+        best_match: dict | None = None
         best_ratio = 0.0
-        best_ent = None
-        for k, ent in entity_keys:
-            ratio = difflib.SequenceMatcher(None, col_key, k).ratio()
-            if ratio > best_ratio:
-                best_ratio = ratio
-                best_ent = ent
-        if best_ent is not None and best_ratio >= fuzzy_threshold:
-            matched[col] = best_ent
+
+        # Search RDF entities (URI-fragment + any string-valued property).
+        for ent in entities:
+            candidates = [_label_for_uri(ent.get("uri", ""))]
+            # Fall back to raw label field if a loader happened to set one,
+            # but do not require it.
+            if isinstance(ent.get("label"), str):
+                candidates.append(ent["label"])
+            for v in (ent.get("properties") or {}).values():
+                if isinstance(v, (str, int, float)):
+                    candidates.append(str(v))
+            for cand in candidates:
+                if not cand:
+                    continue
+                ratio = difflib.SequenceMatcher(None, col_key, _norm(cand)).ratio()
+                if ratio > best_ratio:
+                    best_ratio = ratio
+                    best_match = {"source": "rdf", "entity": ent}
+
+        # Search NetworkX nodes — check node ID AND all attribute values.
+        if nx_graph is not None:
+            for node_id, attrs in nx_graph.nodes(data=True):
+                candidates = [str(node_id)]
+                for v in attrs.values():
+                    if isinstance(v, (str, int, float)):
+                        candidates.append(str(v))
+                for cand in candidates:
+                    ratio = difflib.SequenceMatcher(None, col_key, _norm(cand)).ratio()
+                    if ratio > best_ratio:
+                        best_ratio = ratio
+                        best_match = {
+                            "source": "nx",
+                            "node_id": str(node_id),
+                            "raw_attrs": dict(attrs),
+                        }
+
+        if best_match is not None and best_ratio >= fuzzy_threshold:
+            matched[col] = best_match
         else:
             unmatched.append(col)
 
-    matched_uris = {ent["uri"] for ent in matched.values()}
-    relevant_entities = [ent for ent in entities if ent["uri"] in matched_uris]
-    relevant_relations = [
-        r for r in relations if r["source"] in matched_uris and r["target"] in matched_uris
-    ]
+    # Build relevant subgraph from matched nx nodes
+    matched_node_ids = {
+        v["node_id"] for v in matched.values() if v.get("source") == "nx"
+    }
+    matched_rdf_uris = {
+        v["entity"].get("uri") for v in matched.values() if v.get("source") == "rdf"
+    }
+    matched_rdf_uris.discard(None)
 
     subgraph = nx.DiGraph()
-    for ent in relevant_entities:
-        subgraph.add_node(ent["uri"], label=ent.get("label", ""), type=ent.get("type", ""))
-    for rel in relevant_relations:
-        subgraph.add_edge(rel["source"], rel["target"],
-                          label=rel.get("label", ""), type=rel.get("type", ""))
+    if nx_graph is not None:
+        for node_id in matched_node_ids:
+            if node_id in nx_graph:
+                subgraph.add_node(node_id, **dict(nx_graph.nodes[node_id]))
+        for u, v, d in nx_graph.edges(data=True):
+            if str(u) in matched_node_ids and str(v) in matched_node_ids:
+                subgraph.add_edge(u, v, **d)
+
+    # Relevant relations: keep entries whose endpoints both appear in matches
+    # (either nx node ids or rdf uris).
+    all_matched_ids = matched_node_ids | matched_rdf_uris
+    relevant_relations = [
+        r for r in relations
+        if r.get("source") in all_matched_ids and r.get("target") in all_matched_ids
+    ]
+    relevant_entities = [
+        v["entity"] for v in matched.values() if v.get("source") == "rdf"
+    ]
 
     return {
         "matched_columns": matched,
@@ -461,14 +540,71 @@ def _plot_dag_tool(adj_matrix, node_names, title="Causal DAG", save_path=None):
     return {"saved": save_path, "figure_size": fig.get_size_inches().tolist()}
 
 
+def _matched_id_to_col(matched: dict) -> dict:
+    """Build a map from ontology identifier (nx node_id or rdf uri) to CSV column."""
+    out: dict = {}
+    for col, info in matched.items():
+        if not isinstance(info, dict):
+            continue
+        if info.get("source") == "nx" and "node_id" in info:
+            out[info["node_id"]] = col
+        elif info.get("source") == "rdf":
+            ent = info.get("entity", {}) or {}
+            if ent.get("uri"):
+                out[ent["uri"]] = col
+        elif "uri" in info:  # legacy shape
+            out[info["uri"]] = col
+    return out
+
+
+def _get_neighbors(g, node_id, direction="both"):
+    if node_id not in g:
+        return {"error": f"node {node_id!r} not found"}
+    result: dict = {}
+    if direction in ("successors", "both"):
+        if g.is_directed():
+            result["successors"] = [
+                {"node_id": str(v), "edge_attrs": dict(d)}
+                for v, d in g[node_id].items()
+            ]
+        else:
+            result["successors"] = []
+    if direction in ("predecessors", "both") and g.is_directed():
+        result["predecessors"] = [
+            {"node_id": str(u), "edge_attrs": dict(d)}
+            for u, d in g.pred[node_id].items()
+        ]
+    if not g.is_directed():
+        # For undirected graphs, expose neighbors under a neutral key too.
+        result["neighbors"] = [
+            {"node_id": str(v), "edge_attrs": dict(d)}
+            for v, d in g[node_id].items()
+        ]
+    return result
+
+
+def _search_graph_nodes(g, query):
+    query_lower = str(query).lower()
+    matches = []
+    for node_id, attrs in g.nodes(data=True):
+        node_str = str(node_id).lower()
+        try:
+            attrs_str = json.dumps(attrs, default=str).lower()
+        except Exception:
+            attrs_str = str(attrs).lower()
+        if query_lower in node_str or query_lower in attrs_str:
+            matches.append({"node_id": str(node_id), "attrs": dict(attrs)})
+    return {"matches": matches[:20], "total_matches": len(matches)}
+
+
 def _ontology_constraint_check(adj_matrix, columns: list[str],
                                 match_result: dict) -> dict:
     """Check whether discovered edges align with ontology relations."""
     adj = np.array(adj_matrix)
     matched = match_result.get("matched_columns", {})
     relations = match_result.get("relevant_relations", [])
-    # Build uri→column
-    uri_to_col = {ent["uri"]: col for col, ent in matched.items()}
+    # Build id→column covering both nx and rdf match shapes.
+    uri_to_col = _matched_id_to_col(matched)
 
     ontology_edges: set[tuple[str, str]] = set()
     for r in relations:
@@ -498,8 +634,13 @@ def _ontology_constraint_check(adj_matrix, columns: list[str],
     }
 
 
-def generate_tools_from_ontology(match_result: dict, df: pd.DataFrame) -> list[dict]:
-    """Generate callable tool dicts grounded in ontology + CSV columns."""
+def generate_tools_from_ontology(match_result: dict, df: pd.DataFrame,
+                                 nx_graph: "nx.Graph | None" = None) -> list[dict]:
+    """Generate callable tool dicts grounded in ontology + CSV columns.
+
+    If `nx_graph` is provided, graph-introspection tools are added so the LLM
+    can explore the ontology at runtime without assuming any property format.
+    """
     matched = match_result.get("matched_columns", {})
     relations = match_result.get("relevant_relations", [])
     grounding_summary = (
@@ -514,8 +655,14 @@ def generate_tools_from_ontology(match_result: dict, df: pd.DataFrame) -> list[d
         bits = []
         for c in cols:
             if c in matched:
-                ent = matched[c]
-                bits.append(f"{c}↔{ent.get('label', c)} ({ent.get('type', '')})")
+                info = matched[c]
+                if isinstance(info, dict) and info.get("source") == "nx":
+                    bits.append(f"{c}↔nx_node_id={info.get('node_id')}")
+                elif isinstance(info, dict) and info.get("source") == "rdf":
+                    ent = info.get("entity", {}) or {}
+                    bits.append(f"{c}↔rdf_uri={_label_for_uri(ent.get('uri',''))}")
+                else:
+                    bits.append(f"{c}↔{info}")
             else:
                 bits.append(f"{c} (unmapped)")
         return "; ".join(bits)
@@ -683,17 +830,108 @@ def generate_tools_from_ontology(match_result: dict, df: pd.DataFrame) -> list[d
         },
     ]
 
+    # Graph introspection tools — exposed only when an nx_graph is given.
+    # The agent uses these to discover the graph structure without assuming
+    # any property names.
+    if nx_graph is not None:
+        tools.append({
+            "name": "graph_summary",
+            "description": (
+                "Summarize the NetworkX ontology graph: node/edge counts, all "
+                "attribute keys that actually exist, and sample nodes/edges with "
+                "their raw attributes. Call this first to understand the graph "
+                "structure before assuming any property names."
+            ),
+            "function": (lambda _g=nx_graph: _build_nx_raw_summary(_g)),
+            "input_schema": {"type": "object", "properties": {}},
+            "ontology_grounding": grounding_summary,
+        })
+        tools.append({
+            "name": "get_node_attributes",
+            "description": (
+                "Get all attributes of a specific node in the ontology graph "
+                "by its node ID."
+            ),
+            "function": (lambda node_id, _g=nx_graph: (
+                dict(_g.nodes[node_id]) if node_id in _g
+                else {"error": f"node {node_id!r} not found"}
+            )),
+            "input_schema": {
+                "type": "object",
+                "properties": {"node_id": {"type": "string"}},
+                "required": ["node_id"],
+            },
+            "ontology_grounding": grounding_summary,
+        })
+        tools.append({
+            "name": "get_node_neighbors",
+            "description": (
+                "Get all neighbors of a node in the ontology graph, with edge "
+                "attributes. Use direction='both' to get predecessors and "
+                "successors."
+            ),
+            "function": (lambda node_id, direction="both", _g=nx_graph:
+                         _get_neighbors(_g, node_id, direction)),
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "node_id": {"type": "string"},
+                    "direction": {
+                        "type": "string",
+                        "enum": ["successors", "predecessors", "both"],
+                    },
+                },
+                "required": ["node_id"],
+            },
+            "ontology_grounding": grounding_summary,
+        })
+        tools.append({
+            "name": "search_graph_nodes",
+            "description": (
+                "Search ontology graph nodes where any attribute value contains "
+                "the query string (case-insensitive). Use this to find nodes "
+                "related to a data column name without assuming attribute names."
+            ),
+            "function": (lambda query, _g=nx_graph: _search_graph_nodes(_g, query)),
+            "input_schema": {
+                "type": "object",
+                "properties": {"query": {"type": "string"}},
+                "required": ["query"],
+            },
+            "ontology_grounding": grounding_summary,
+        })
+        tools.append({
+            "name": "list_all_node_ids",
+            "description": (
+                "List all node IDs in the ontology graph. Use offset/limit for "
+                "large graphs."
+            ),
+            "function": (lambda offset=0, limit=50, _g=nx_graph: {
+                "node_ids": [str(n) for n in list(_g.nodes())[offset:offset + limit]],
+                "total": _g.number_of_nodes(),
+            }),
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "offset": {"type": "integer"},
+                    "limit": {"type": "integer"},
+                },
+                "properties_required": [],
+            },
+            "ontology_grounding": grounding_summary,
+        })
+
     # Ontology-grounded relation-specific tools (one per matched relation, up to 20)
-    uri_to_col = {ent["uri"]: col for col, ent in matched.items()}
+    uri_to_col = _matched_id_to_col(matched)
     rel_count = 0
     for rel in relations:
         if rel_count >= 20:
             break
-        src_col = uri_to_col.get(rel["source"])
-        tgt_col = uri_to_col.get(rel["target"])
+        src_col = uri_to_col.get(rel.get("source"))
+        tgt_col = uri_to_col.get(rel.get("target"))
         if not src_col or not tgt_col:
             continue
-        rel_label = rel.get("label", "related_to")
+        rel_label = rel.get("label") or rel.get("type") or "related_to"
         name = f"test_relation_{_norm(rel_label)}_{_norm(src_col)}_{_norm(tgt_col)}"[:64]
 
         def _make_rel_tool(sc=src_col, tc=tgt_col, rl=rel_label):
@@ -1064,18 +1302,67 @@ def plot_iteration_progress(results_history: list[dict],
 # ---------------------------------------------------------------------------
 # Convenience: ontology summary for LLM prompt
 # ---------------------------------------------------------------------------
-def summarize_ontology_for_prompt(match_result: dict, max_chars: int = 2500) -> str:
-    entities = match_result.get("relevant_entities", [])
-    relations = match_result.get("relevant_relations", [])
-    lines = ["## Ontology (filtered to columns present in data)"]
-    lines.append(f"Matched entities ({len(entities)}):")
-    for ent in entities[:50]:
-        lines.append(f"  - {ent.get('label','?')} [{ent.get('type','?')}]")
-    lines.append(f"Relevant relations ({len(relations)}):")
-    for rel in relations[:50]:
-        s = _label_for_uri(rel.get("source", ""))
-        t = _label_for_uri(rel.get("target", ""))
-        lines.append(f"  - {s} --[{rel.get('label','?')}]--> {t}")
+def summarize_ontology_for_prompt(match_result: dict,
+                                  nx_graph: "nx.Graph | None" = None,
+                                  max_chars: int = 2500) -> str:
+    """Build ontology context string for LLM prompt.
+
+    Does NOT assume any property names. Shows matched column → node_id
+    mappings with raw attrs so the LLM sees exactly what's in the graph.
+    """
+    matched = match_result.get("matched_columns", {})
+    unmatched = match_result.get("unmatched_columns", [])
+
+    total = len(matched) + len(unmatched)
+    lines = ["## Ontology context"]
+    lines.append(
+        f"Matched {len(matched)}/{total} columns to ontology nodes."
+    )
+
+    if matched:
+        lines.append("\n### Column → ontology node mappings (raw — no assumed property names):")
+        for col, info in matched.items():
+            if isinstance(info, dict) and info.get("source") == "nx":
+                lines.append(
+                    f"  - '{col}' → node_id={info.get('node_id')!r}, "
+                    f"raw_attrs={info.get('raw_attrs', {})}"
+                )
+            elif isinstance(info, dict) and info.get("source") == "rdf":
+                ent = info.get("entity", {}) or {}
+                lines.append(
+                    f"  - '{col}' → RDF entity uri={ent.get('uri', '?')!r}, "
+                    f"properties={ent.get('properties', {})}"
+                )
+            else:
+                lines.append(f"  - '{col}' → {info}")
+
+    if unmatched:
+        lines.append(f"\nUnmatched columns (no ontology node found): {unmatched}")
+
+    if nx_graph is not None:
+        node_attr_keys: set[str] = set()
+        edge_attr_keys: set[str] = set()
+        for _, attrs in nx_graph.nodes(data=True):
+            node_attr_keys.update(attrs.keys())
+        for _, _, attrs in nx_graph.edges(data=True):
+            edge_attr_keys.update(attrs.keys())
+        lines.append(
+            f"\n### Graph stats: {nx_graph.number_of_nodes()} nodes, "
+            f"{nx_graph.number_of_edges()} edges"
+        )
+        lines.append(
+            f"Node attribute keys present in this graph: "
+            f"{sorted(node_attr_keys) or '(none)'}"
+        )
+        lines.append(
+            f"Edge attribute keys present in this graph: "
+            f"{sorted(edge_attr_keys) or '(none)'}"
+        )
+        lines.append(
+            "\nUse tools `graph_summary`, `search_graph_nodes`, "
+            "`get_node_attributes`, `get_node_neighbors` to explore the graph."
+        )
+
     out = "\n".join(lines)
     return out[:max_chars]
 
