@@ -1,0 +1,98 @@
+<?xml version='1.0' encoding='utf-8'?>
+<graphml xmlns="http://graphml.graphdrawing.org/xmlns" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://graphml.graphdrawing.org/xmlns http://graphml.graphdrawing.org/xmlns/1.0/graphml.xsd"><key id="d3" for="edge" attr.name="type" attr.type="string"/>
+<key id="d2" for="edge" attr.name="label" attr.type="string"/>
+<key id="d1" for="node" attr.name="type" attr.type="string"/>
+<key id="d0" for="node" attr.name="label" attr.type="string"/>
+<graph edgedefault="directed"><node id="Smoking">
+  <data key="d0">Smoking</data>
+  <data key="d1">Exposure</data>
+</node>
+<node id="Pollution">
+  <data key="d0">Pollution</data>
+  <data key="d1">Exposure</data>
+</node>
+<node id="Cancer">
+  <data key="d0">Cancer</data>
+  <data key="d1">Disease</data>
+</node>
+<node id="Dyspnoea">
+  <data key="d0">Dyspnoea</data>
+  <data key="d1">Symptom</data>
+</node>
+<node id="XRay">
+  <data key="d0">XRay</data>
+  <data key="d1">Test</data>
+</node>
+<node id="Breathless">
+  <data key="d0">Breathless</data>
+  <data key="d1">Symptom</data>
+</node>
+<node id="AgeGroup">
+  <data key="d0">AgeGroup</data>
+  <data key="d1">Demographic</data>
+</node>
+<node id="Income">
+  <data key="d0">Income</data>
+  <data key="d1">Demographic</data>
+</node>
+<node id="Diet">
+  <data key="d0">Diet</data>
+  <data key="d1">Exposure</data>
+</node>
+<node id="Exercise">
+  <data key="d0">Exercise</data>
+  <data key="d1">Exposure</data>
+</node>
+<node id="Allergy">
+  <data key="d0">Allergy</data>
+  <data key="d1">Disease</data>
+</node>
+<node id="Migraine">
+  <data key="d0">Migraine</data>
+  <data key="d1">Symptom</data>
+</node>
+<node id="BloodTest">
+  <data key="d0">BloodTest</data>
+  <data key="d1">Test</data>
+</node>
+<node id="MRI">
+  <data key="d0">MRI</data>
+  <data key="d1">Test</data>
+</node>
+<edge source="Smoking" target="Cancer">
+  <data key="d2">causes</data>
+  <data key="d3">causes</data>
+</edge>
+<edge source="Pollution" target="Cancer">
+  <data key="d2">causes</data>
+  <data key="d3">causes</data>
+</edge>
+<edge source="Cancer" target="Dyspnoea">
+  <data key="d2">causes</data>
+  <data key="d3">causes</data>
+</edge>
+<edge source="Cancer" target="XRay">
+  <data key="d2">detectedBy</data>
+  <data key="d3">detectedBy</data>
+</edge>
+<edge source="Dyspnoea" target="Breathless">
+  <data key="d2">causes</data>
+  <data key="d3">causes</data>
+</edge>
+<edge source="AgeGroup" target="Allergy">
+  <data key="d2">causes</data>
+  <data key="d3">causes</data>
+</edge>
+<edge source="Diet" target="AgeGroup">
+  <data key="d2">causes</data>
+  <data key="d3">causes</data>
+</edge>
+<edge source="Exercise" target="Migraine">
+  <data key="d2">causes</data>
+  <data key="d3">causes</data>
+</edge>
+<edge source="Allergy" target="BloodTest">
+  <data key="d2">detectedBy</data>
+  <data key="d3">detectedBy</data>
+</edge>
+</graph></graphml>

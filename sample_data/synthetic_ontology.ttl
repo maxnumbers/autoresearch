@@ -1,0 +1,42 @@
+@prefix : <http://example.org/health#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+
+# --- Classes -----------------------------------------------------------------
+:Exposure   a owl:Class ; rdfs:label "Exposure" .
+:Disease    a owl:Class ; rdfs:label "Disease" .
+:Symptom    a owl:Class ; rdfs:label "Symptom" .
+:Test       a owl:Class ; rdfs:label "Test" .
+:Demographic a owl:Class ; rdfs:label "Demographic" .
+
+# --- Relevant entities (will match the CSV columns) --------------------------
+:Smoking    a :Exposure ; rdfs:label "Smoking" .
+:Pollution  a :Exposure ; rdfs:label "Pollution" .
+:Cancer     a :Disease  ; rdfs:label "Cancer" .
+:Dyspnoea   a :Symptom  ; rdfs:label "Dyspnoea" .
+:XRay       a :Test     ; rdfs:label "XRay" .
+:Breathless a :Symptom  ; rdfs:label "Breathless" .
+
+# --- Causal / domain relations ----------------------------------------------
+:Smoking    :causes :Cancer .
+:Pollution  :causes :Cancer .
+:Cancer     :causes :Dyspnoea .
+:Cancer     :detectedBy :XRay .
+:Dyspnoea   :causes :Breathless .
+
+# --- Extra IRRELEVANT entities (to test the ontology filter) -----------------
+:AgeGroup   a :Demographic ; rdfs:label "AgeGroup" .
+:Income     a :Demographic ; rdfs:label "Income" .
+:Diet       a :Exposure    ; rdfs:label "Diet" .
+:Exercise   a :Exposure    ; rdfs:label "Exercise" .
+:Allergy    a :Disease     ; rdfs:label "Allergy" .
+:Migraine   a :Symptom     ; rdfs:label "Migraine" .
+:BloodTest  a :Test        ; rdfs:label "BloodTest" .
+:MRI        a :Test        ; rdfs:label "MRI" .
+
+# A few relations involving irrelevant entities (should be filtered out)
+:Diet       :causes :AgeGroup .
+:AgeGroup   :causes :Allergy .
+:Exercise   :causes :Migraine .
+:Allergy    :detectedBy :BloodTest .
