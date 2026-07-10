@@ -80,6 +80,87 @@ Seeing as there seems to be a lot of interest in tinkering with autoresearch on 
 
 I think these would be the reasonable hyperparameters to play with. Ask your favorite coding agent for help and copy paste them this guide, as well as the full source code.
 
+## Causal Discovery Mode
+
+This fork adds an **autonomous causal discovery** mode alongside the original GPU
+training loop. Instead of training a language model, the agent is handed a CSV dataset
+and (optionally) an ontology, then iteratively proposes and refines a causal DAG using
+constraint-based and score-based search — all driven by a **local LLM via LMStudio or
+Ollama** (no frontier APIs).
+
+### What it does
+
+1. Loads a CSV dataset and ontology files (TriG/Turtle via rdflib, NetworkX via
+   graphml/gexf/json).
+2. Matches data columns to ontology entities (exact + fuzzy) and filters the ontology
+   to what's relevant.
+3. Generates a toolbox of analysis tools grounded in the ontology — correlation,
+   conditional independence (Fisher-Z), PC, GES, DirectLiNGAM, DAG visualization,
+   ontology constraint check, etc.
+4. Runs an agentic loop where a local LLM picks tools, inspects results, refines its
+   causal hypothesis, and writes each iteration to `hypotheses.md` + `results.tsv`.
+5. Tracks SHD, skeleton F1, and arrow F1 against an optional ground-truth DAG.
+
+### Files
+
+- `causal_prepare.py` — fixed utilities (ontology, tools, LLM client, metrics, viz).
+  Not agent-modified.
+- `causal_train.py` — the agent-modifiable experiment file (CLI + discovery loop).
+- `causal_program.md` — agent skill file for causal discovery.
+- `sample_data/generate_synthetic.py` — generates a small health-domain dataset with
+  known ground-truth DAG + matching ontology.
+- `notebooks/causal_discovery_demo.ipynb` — end-to-end demo notebook.
+
+### Local LLM setup
+
+**Ollama (default)**:
+```bash
+# Install: https://ollama.com/download
+ollama serve &
+ollama pull gemma3:27b   # or llama3, mistral, qwen2.5-coder, ...
+```
+
+**LMStudio**:
+1. Install [LMStudio](https://lmstudio.ai/), download a chat model.
+2. Start the local server on port 1234 (Server tab → Start).
+
+### Quick start
+
+```bash
+# 1. Install deps
+uv sync
+
+# 2. Generate synthetic dataset + ontology (writes files into sample_data/)
+uv run python sample_data/generate_synthetic.py
+
+# 3. Run the causal discovery loop
+uv run python causal_train.py \
+    --data sample_data/synthetic_causal.csv \
+    --ontology sample_data/synthetic_ontology.ttl \
+    --nx sample_data/synthetic_graph.graphml \
+    --true-dag sample_data/true_dag.npy \
+    --model gemma3:27b --backend ollama \
+    --max-iter 5 --output-dir runs/demo
+```
+
+If no local LLM is running, pass `--no-llm` — the harness will still execute PC/GES
+and track metrics, it just won't perform LLM-guided refinement.
+
+### Demo notebook
+
+```bash
+uv run jupyter notebook notebooks/causal_discovery_demo.ipynb
+```
+
+The notebook walks through data loading, ontology matching, tool generation, running
+PC + GES, SHD against the ground truth, side-by-side DAG visualization, and a single
+LLM interpretation step (with a graceful stub if no local LLM is reachable).
+
+### Original pretraining mode still works
+
+Nothing in `prepare.py` / `train.py` / `program.md` was changed. The two modes are
+additive — pick the workflow that matches your task.
+
 ## Notable forks
 
 - [miolini/autoresearch-macos](https://github.com/miolini/autoresearch-macos) (MacOS)
