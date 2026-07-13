@@ -1,6 +1,6 @@
 [Unit]
 Description=Whisplay Companion — hands-free voice companion (wake word, streaming dictation, notes)
-After=network-online.target bluetooth.service whisplay-audio.service a733-nemotron1120-streaming.service
+After=network-online.target bluetooth.service whisplay-audio.service whisplay-daemon.service a733-nemotron1120-streaming.service
 Wants=bluetooth.service whisplay-audio.service a733-nemotron1120-streaming.service
 
 [Service]

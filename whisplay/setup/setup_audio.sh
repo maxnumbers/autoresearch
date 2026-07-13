@@ -185,7 +185,8 @@ PLAY="${PLAY:-$CAP}"
 say "using capture card $CAP, playback card $PLAY"
 
 OK=""
-for rate in 48000 16000 44100; do
+# 48k-family only: the A733 I2S clock (pll-audio1) can't do 44.1k cleanly.
+for rate in 48000 16000 32000; do
     write_asound "$CAP" "$PLAY" "$rate" yes
     if verify_capture; then
         say "shared capture works at ${rate} Hz (dsnoop)"

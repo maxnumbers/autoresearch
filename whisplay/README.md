@@ -88,6 +88,51 @@ and LCD.
 First boot shows the adoption carousel — say a starter's name (or press the
 button) to hatch it.
 
+## Working with the PiSugar whisplay-daemon (settings service)
+
+The official [PiSugar/Whisplay](https://github.com/PiSugar/Whisplay) stack
+ships `whisplay-daemon`, which owns the LCD, backlight, RGB LED, and button,
+and renders the built-in settings pages (WiFi, Bluetooth, volume). The
+companion cooperates with it instead of competing for the SPI bus:
+
+- With `--display auto` (the default), if `/tmp/whisplay-daemon.sock`
+  exists the companion registers as a daemon app (`app.register`), renders
+  through the daemon's shared framebuffer (RGB565 + stride), and receives
+  button presses as daemon events. No direct SPI/GPIO access is needed at
+  all in this mode.
+- The daemon's gestures still work: its app switcher and **4 rapid clicks**
+  exit the companion back to the daemon menu (where the settings pages
+  live). When the daemon takes the screen, the companion pauses rendering;
+  saying the wake word politely re-acquires focus — so you can flip to the
+  volume/WiFi pages and just say your companion's name to come back.
+- The RGB LED becomes a status light: dim night-glow while asleep, the
+  companion's affinity color while listening, blue/violet during
+  type/note sessions, red on errors.
+- No daemon? `--display auto` falls back to driving the LCD/button directly
+  (the original behavior), so nothing else is required.
+
+Install the daemon from the PiSugar repo
+(`sudo bash daemon/install_whisplay_daemon_service.sh`), and keep
+`whisplay-companion.service` as shipped — it orders itself after
+`whisplay-daemon.service` when that unit exists.
+
+## Audio drivers on A733 boards (one command)
+
+If `arecord -l` shows no cards, the HAT's WM8960 codec drivers aren't set
+up. On A733 boards (Radxa Cubie A7Z and friends), run:
+
+```bash
+sudo bash setup/install_audio_a733.sh
+sudo reboot   # overlays only take effect after a reboot
+```
+
+It clones PiSugar/Whisplay and runs their official A733 installer — TWI7 +
+I2S0 device-tree overlays, the compiled `wm8960-cubie-a7z.dtbo`, the
+`snd-soc-wm8960` kernel module, mixer defaults, and their `wm8960-fix`
+boot service — then layers the shared dsnoop/dmix config below on top.
+Heads-up: the A733's I2S clock only supports the 48 kHz family
+(8/16/32/48 kHz); 44.1 kHz will distort, so everything here sticks to 48k.
+
 ## Audio on the Orange Pi Zero 3W (A733)
 
 The old app hardcoded a USB mic (`plughw:CARD=Device,DEV=0`) and opened it

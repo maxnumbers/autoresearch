@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import os
 import select
 import signal
 import subprocess
@@ -30,11 +31,12 @@ from pathlib import Path
 from companion import species
 from companion.asr import SegmentStream, wait_for_socket
 from companion.audio import Mic, PreRoll, SpeechGate
+from companion.daemon_client import DEFAULT_SOCKET, DaemonClient
 from companion.hw import HAVE_HW, LCD, Button
 from companion.state import Companion
 from companion.store import Store
 from companion.textproc import PhraseSpotter, TranscriptBuilder, find_phrase, parse_command
-from companion.ui import UI
+from companion.ui import AFFINITY_COLOR, UI
 
 RX_HANDLE = "0x000e"
 
@@ -94,12 +96,14 @@ class App:
     def __init__(self, args):
         self.args = args
         Path(args.workdir).mkdir(parents=True, exist_ok=True)
-        self.lcd = None if (args.mock_lcd or not HAVE_HW) else \
-            LCD(args.lcd_gpiochip, args.dc_line, args.rst_line, args.led_line,
-                args.spi_bus, args.spi_dev, args.spi_speed)
+        self.daemon = None
+        self.lcd = self._make_display(args)
         self.ui = UI(self.lcd)
         self.button = None
-        if args.button_enabled and HAVE_HW:
+        if self.daemon:
+            # The daemon owns the physical button and forwards press events.
+            self.button = self.daemon
+        elif args.button_enabled and HAVE_HW:
             try:
                 self.button = Button(args.button_gpiochip, args.button_line)
             except Exception as e:
@@ -112,6 +116,44 @@ class App:
         self.stop = False
         self.stop_spotter = PhraseSpotter({"stop": [args.stop_phrase]})
         self._seq = 0
+
+    def _make_display(self, args):
+        """Pick the display backend.
+
+        auto: PiSugar whisplay-daemon if its socket is up (the daemon owns
+        the LCD and provides the WiFi/Bluetooth/volume settings pages),
+        else direct SPI, else mock (dev machines / tests).
+        """
+        choice = "mock" if args.mock_lcd else args.display
+        if choice == "auto":
+            choice = "daemon" if os.path.exists(args.daemon_socket) else \
+                ("direct" if HAVE_HW else "mock")
+        if choice == "daemon":
+            try:
+                self.daemon = DaemonClient(args.daemon_socket)
+                log("display", backend="daemon", stride=self.daemon.stride)
+                return self.daemon
+            except (OSError, RuntimeError, KeyError) as e:
+                log("daemon_unavailable", error=str(e))
+                choice = "direct" if HAVE_HW else "mock"
+        if choice == "direct" and HAVE_HW:
+            log("display", backend="direct")
+            return LCD(args.lcd_gpiochip, args.dc_line, args.rst_line, args.led_line,
+                       args.spi_bus, args.spi_dev, args.spi_speed)
+        log("display", backend="mock")
+        return None
+
+    def _led(self, rgb, fade_ms: int = 200):
+        if self.daemon:
+            self.daemon.led(rgb, duration_ms=fade_ms)
+
+    def _daemon_housekeeping(self):
+        """React to daemon-side control events (quad-click exit, app switch)."""
+        if not self.daemon:
+            return
+        if self.daemon.exit_requested or not self.daemon.alive:
+            log("daemon_exit_requested")
+            self.stop = True
 
     # ------------------------------------------------------------------
     # Audio plumbing
@@ -213,6 +255,9 @@ class App:
                                 self.gate.meter(), int(now * 3), footer)
                 last_render = now
 
+        if self.daemon and self.daemon.suspended:
+            self.daemon.resume()
+        self._led(AFFINITY_COLOR["logic" if mode == "type" else "dream"])
         if initial_text:
             commit(initial_text, long_pause=True)
         self.ui.session(self.companion, mode, builder.text, "", 0, 0)
@@ -270,7 +315,9 @@ class App:
         preroll = PreRoll(0.7)
         frame = 0
         last_render = 0.0
+        self._led((10, 8, 30), fade_ms=600)  # dim night-light while asleep
         while not self.stop:
+            self._daemon_housekeeping()
             now = time.monotonic()
             if now - last_render > 0.6:
                 self.ui.idle(self.companion, frame, self.companion.evolution_ready(),
@@ -301,6 +348,9 @@ class App:
     # ------------------------------------------------------------------
     # Awake: command window
     def command_loop(self):
+        if self.daemon and self.daemon.suspended:
+            self.daemon.resume()  # wake word reclaims the screen politely
+        self._led(AFFINITY_COLOR[self.companion.form_affinity()])
         frame = 0
         deadline = time.monotonic() + self.args.command_window_s
         carry = b""
@@ -456,6 +506,7 @@ class App:
                     self.session(mode)
             except Exception as e:
                 log("error", error=str(e), traceback=traceback.format_exc())
+                self._led((255, 60, 60))
                 self.ui.error(str(e)[:120])
                 time.sleep(2.5)
 
@@ -485,9 +536,11 @@ class App:
                 self.command_loop()
 
     def close(self):
-        for obj in (self.mic, self.button, self.lcd):
+        seen = set()
+        for obj in (self.mic, self.button, self.lcd):  # button may BE the daemon
             try:
-                if obj:
+                if obj and id(obj) not in seen:
+                    seen.add(id(obj))
                     obj.close()
             except Exception:
                 pass
@@ -518,7 +571,10 @@ def main():
     ap.add_argument("--ble-delay-s", type=float, default=0.03)
     ap.add_argument("--ready-timeout-s", type=float, default=45.0)
     ap.add_argument("--button-enabled", action=argparse.BooleanOptionalAction, default=True)
-    ap.add_argument("--mock-lcd", action="store_true")
+    ap.add_argument("--display", choices=("auto", "daemon", "direct", "mock"), default="auto",
+                    help="daemon = render via PiSugar whisplay-daemon")
+    ap.add_argument("--daemon-socket", default=DEFAULT_SOCKET)
+    ap.add_argument("--mock-lcd", action="store_true", help="same as --display mock")
     ap.add_argument("--no-ble", action="store_true")
     ap.add_argument("--script", default="", help="test actions, e.g. adopt:ember,type,note")
     ap.add_argument("--lcd-gpiochip", default="gpiochip0")
