@@ -140,21 +140,34 @@ def test_xp_progress_and_summary(tmp_path):
 
 # ---------------------------------------------------------------- sprites
 def test_sprites_render_all_starters_and_states():
+    assert set(species.starter_names()) == set(sprites.BODY_PLANS), \
+        "every starter needs a hand-authored body plan"
     for name, _aliases, aff, hue, _flavor in species.STARTERS:
         seed = species.form_seed(name, [])
         for state in ("idle", "sleep", "listen", "happy", "think", "err"):
-            img = sprites.render_form(seed, hue, 0, aff, state, frame=0, scale=4)
-            assert img.size == (64, 64)
+            img = sprites.render_form(seed, hue, 0, aff, state, frame=0, scale=4, plan=name)
+            assert img.size == (80, 80)
             assert any(px[3] for px in img.getdata())  # something visible
 
 
 def test_sprites_deterministic_and_stage_growth():
     seed = species.form_seed("koda", [])
-    a = sprites.render_form(seed, 0.3, 0, "wild", "idle", 0, 4)
-    b = sprites.render_form(seed, 0.3, 0, "wild", "idle", 0, 4)
+    a = sprites.render_form(seed, 0.3, 0, "wild", "idle", 0, 4, plan="koda")
+    b = sprites.render_form(seed, 0.3, 0, "wild", "idle", 0, 4, plan="koda")
     assert list(a.getdata()) == list(b.getdata())
-    big = sprites.render_form(seed, 0.3, 3, "wild", "idle", 0, 4)
+    # Growing up adds visible anatomy (feet, tail, wings, horns, halo).
+    big = sprites.render_form(seed, 0.3, 3, "wild", "idle", 0, 4, plan="koda")
     assert sum(1 for px in big.getdata() if px[3]) > sum(1 for px in a.getdata() if px[3])
+
+
+def test_sprites_starters_visually_distinct():
+    seen = set()
+    for name, _aliases, aff, _hue, _flavor in species.STARTERS:
+        # Same hue for everyone: distinctness must come from the body plan.
+        img = sprites.render_form(0, 0.5, 0, aff, "idle", 0, 2, plan=name)
+        sig = tuple(1 if px[3] else 0 for px in img.getdata())
+        assert sig not in seen, f"{name} silhouette duplicates another starter"
+        seen.add(sig)
 
 
 # ---------------------------------------------------------------- audio

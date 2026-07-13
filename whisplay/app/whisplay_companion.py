@@ -391,14 +391,20 @@ class App:
         self.ui.adopt(names[idx], idx, len(names), frame)
         while not self.stop:
             now = time.monotonic()
-            if now - last_flip > 2.8:
+            if now - last_flip > 3.5:
                 idx = (idx + 1) % len(names)
                 last_flip = now
             self.ui.adopt(names[idx], idx, len(names), frame)
             frame += 1
             if self.button and self.button.pressed():
-                chosen = names[idx]
-                break
+                # Single press browses, double press adopts — the only two
+                # gestures the one-button hardware supports.
+                if self._double_click():
+                    chosen = names[idx]
+                    break
+                idx = (idx + 1) % len(names)
+                last_flip = time.monotonic()
+                continue
             r, _, _ = select.select([self.mic.fileno()], [], [], 0.25)
             if self.mic.fileno() not in r:
                 continue

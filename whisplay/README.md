@@ -34,6 +34,15 @@ past forms.
 The stop phrase, wake gating, pause length, and default wake mode are all
 flags (`--stop-phrase`, `--speech-rms`, `--pause-s`, `--wake-default-mode`).
 
+**One-button rule.** No screen ever needs scrolling or pointing — every
+screen shows one big thing and at most one hint line. When the button does
+have power it only ever means:
+
+- adoption carousel: press = next starter, double-press = adopt
+  (the carousel also auto-advances, and saying a name adopts hands-free)
+- asleep: press = type session, double-press = note session
+- during a session: press = stop (same as saying the stop phrase)
+
 ## The companion system
 
 - **16 starters**, each name doubling as its wake word: pip, pixel, gizmo,
@@ -44,9 +53,13 @@ flags (`--stop-phrase`, `--speech-rms`, `--pause-s`, `--wake-default-mode`).
 - **Branching evolutions.** Six affinities (spark, logic, heart, wild,
   dream, order) are scored from the vocabulary of your transcripts; the
   dominant affinity since the last evolution picks the branch (e.g. ember →
-  Emberdash / Embercore / Emberbloom / … → Lucid Emberdash → …). Sprites are
-  grown procedurally from a deterministic genome, so every form has a unique,
-  reproducible look.
+  Emberdash / Embercore / Emberbloom / … → Lucid Emberdash → …).
+- **Distinct creatures.** Every starter has its own hand-authored pixel
+  body plan — robot, TV-head, bunny, flame lizard, owl, turtle, cloud, tree,
+  crescent cat… — not palette swaps. Evolving adds visible new anatomy
+  (feet and a tail at sprout, wings and horns at adept, a halo and aura at
+  mythic), and the *shape* of those parts comes from the branch affinity:
+  jagged lightning wings for spark, leaf wings for wild, a cape for order.
 - **Evolution never auto-fires.** When ready, the XP bar says so; you say
   "evolve" whenever you like. Say "stay" to lock a form you love (it keeps
   earning XP), "free" to grow again.

@@ -40,18 +40,22 @@ def main():
     ui.idle(comp, 1, ready=True, meter=0); save("08_idle_evo_ready")
     ui.error("ASR socket not ready: /tmp/asr.sock"); save("09_error")
 
-    # Sprite sheet: all 16 starters (top) + one evolution line for ember.
-    cell = 68
+    # Sprite sheet: all 16 starters (top) + two contrasting evolution lines.
+    cell = 88
     sheet = Image.new("RGB", (cell * 8, cell * 3 + 20), PAL["bg"])
     for i, (name, _a, aff, hue, _f) in enumerate(species.STARTERS):
-        spr = sprites.render_form(species.form_seed(name, []), hue, 0, aff, "idle", 0, scale=4)
-        sheet.paste(spr, ((i % 8) * cell + 2, (i // 8) * cell + 2), spr)
+        spr = sprites.render_form(species.form_seed(name, []), hue, 0, aff,
+                                  "idle", 0, scale=4, plan=name)
+        sheet.paste(spr, ((i % 8) * cell + 4, (i // 8) * cell + 4), spr)
     line = [("ember", []), ("ember", ["spark"]), ("ember", ["spark", "dream"]),
-            ("ember", ["spark", "dream", "order"])]
+            ("ember", ["spark", "dream", "order"]),
+            ("mochi", []), ("mochi", ["heart"]), ("mochi", ["heart", "wild"]),
+            ("mochi", ["heart", "wild", "logic"])]
     for i, (name, path) in enumerate(line):
         spr = sprites.render_form(species.form_seed(name, path), species.form_hue(name, path),
-                                  len(path), path[-1] if path else "spark", "idle", 0, scale=4)
-        sheet.paste(spr, (i * cell + 2, 2 * cell + 12), spr)
+                                  len(path), path[-1] if path else species.starter(name)[2],
+                                  "idle", 0, scale=4, plan=name)
+        sheet.paste(spr, ((i % 8) * cell + 4, 2 * cell + 12), spr)
     sheet.save(out / "10_sprite_sheet.png")
     print(f"previews written to {out}")
 
