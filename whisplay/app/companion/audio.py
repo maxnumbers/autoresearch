@@ -8,14 +8,42 @@ is never lost.
 """
 from __future__ import annotations
 import os
+import re
 import shlex
 import struct
 import subprocess
 import time
 from collections import deque
+from pathlib import Path
 
 SAMPLE_RATE = 16000
 BYTES_PER_S = SAMPLE_RATE * 2  # S16_LE mono
+
+
+def resolve_device(device: str, asound_conf: str = "/etc/asound.conf") -> str:
+    """Resolve --device auto to something that actually exists on this board.
+
+    Preference order: the shared `whisplay_in` PCM published by
+    setup_audio.sh (dsnoop — lets the app and the ASR service capture at
+    the same time), else the first capture card ALSA reports, else
+    "default".  An explicit device string passes through untouched.
+    """
+    if device != "auto":
+        return device
+    try:
+        if "whisplay_in" in Path(asound_conf).read_text():
+            return "whisplay_in"
+    except OSError:
+        pass
+    try:
+        out = subprocess.run(["arecord", "-l"], capture_output=True, text=True,
+                             timeout=5).stdout
+        m = re.search(r"^card (\d+):", out, re.M)
+        if m:
+            return f"plughw:{m.group(1)},0"
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return "default"
 
 
 def rms(pcm: bytes) -> float:
@@ -36,7 +64,7 @@ class Mic:
     """Long-lived arecord subprocess with non-blocking reads and auto-restart."""
 
     def __init__(self, device: str, arecord_cmd: str = ""):
-        self.device = device
+        self.device = resolve_device(device)
         self.custom_cmd = arecord_cmd
         self.proc = None
         self.start()

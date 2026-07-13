@@ -1,13 +1,13 @@
 [Unit]
 Description=Whisplay Companion — hands-free voice companion (wake word, streaming dictation, notes)
-After=network-online.target bluetooth.service a733-nemotron1120-streaming.service
-Wants=bluetooth.service a733-nemotron1120-streaming.service
+After=network-online.target bluetooth.service whisplay-audio.service a733-nemotron1120-streaming.service
+Wants=bluetooth.service whisplay-audio.service a733-nemotron1120-streaming.service
 
 [Service]
 Type=simple
 User=root
 Group=root
-ExecStart=/usr/bin/python3 -u /root/whisplay-companion/app/whisplay_companion.py --device plughw:CARD=Device,DEV=0 --stream-socket /tmp/a733-nemotron1120-streaming.sock --addr CD:D3:F0:29:E0:D3
+ExecStart=/usr/bin/python3 -u /root/whisplay-companion/app/whisplay_companion.py --device auto --stream-socket /tmp/a733-nemotron1120-streaming.sock --addr CD:D3:F0:29:E0:D3
 Restart=on-failure
 RestartSec=2
 StandardOutput=append:/root/whisplay-companion/service.log

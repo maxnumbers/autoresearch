@@ -71,21 +71,55 @@ have power it only ever means:
 State lives in `companion.json` under the workdir; sessions/notes stay in
 SQLite + Markdown as before.
 
-## Install (Orange Pi + Whisplay HAT)
+## Install (Orange Pi Zero 3W / A733 + Whisplay HAT)
 
-1. Copy `app/` to `/root/whisplay-companion/app/`.
-2. Copy `systemd/whisplay-companion.service` to `/etc/systemd/system/` and
-   adjust `--addr` (BLE keyboard) / `--device` (mic) if yours differ.
+1. Copy `app/` to `/root/whisplay-companion/app/` and `setup/` to
+   `/root/whisplay-companion/setup/` (keep `setup_audio.sh` executable).
+2. Copy both units from `systemd/` to `/etc/systemd/system/` and adjust
+   `--addr` (BLE keyboard) in `whisplay-companion.service` if yours differs.
 3. Requires the existing Nemotron streaming ASR service, `arecord`,
    `gatttool`, Pillow, and python3-gpiod/spidev — same stack as the original
    app.
-4. `systemctl daemon-reload && systemctl enable --now whisplay-companion`.
+4. `systemctl daemon-reload && systemctl enable --now whisplay-audio whisplay-companion`.
 
 Disable the old `a733-whisplay-simple-ui` unit first; both apps want the mic
 and LCD.
 
 First boot shows the adoption carousel — say a starter's name (or press the
 button) to hatch it.
+
+## Audio on the Orange Pi Zero 3W (A733)
+
+The old app hardcoded a USB mic (`plughw:CARD=Device,DEV=0`) and opened it
+exclusively — on a board where the HAT codec enumerates differently, or when
+another service also needs the mic, that breaks. Two pieces fix it:
+
+- **`whisplay-audio.service`** runs `setup/setup_audio.sh apply` at every
+  boot, *before* the ASR and companion services. It detects the capture and
+  playback cards (preferring the on-board/HAT codec, then USB, then anything
+  present — indices are re-detected each boot since they can shift), unmutes
+  the usual mixer controls, and writes `/etc/asound.conf` defining:
+  - `whisplay_in` — capture through **dsnoop**, so the companion app and the
+    ASR/other services can all hold the mic open **at the same time**;
+  - `whisplay_out` — playback through **dmix**, shared the same way;
+  - both become the ALSA `default`, so any service that just opens the
+    default device gets the shared path automatically.
+
+  If dsnoop is refused at 48k/16k/44.1k it falls back to an exclusive plug
+  config and says so. If **no capture hardware exists at all**, it looks for
+  I2S device-tree overlays (`/boot/dtb*/allwinner/overlay/*i2s*`), enables
+  them in `orangepiEnv.txt`/`armbianEnv.txt` (with a backup), and asks for a
+  reboot — on Allwinner boards the codec only appears once the overlay is
+  active. If your HAT's codec needs a vendor driver beyond that, the script
+  tells you where to look (`dmesg | grep -i -e i2s -e codec`).
+
+- **`--device auto`** (now the service default): the app prefers
+  `whisplay_in` when the managed config exists, else the first capture card
+  ALSA reports, else `default`. An explicit `--device ...` still passes
+  through untouched.
+
+Diagnose any box with `setup/setup_audio.sh check` — it prints the cards it
+sees and runs a 1-second test capture through `whisplay_in`.
 
 ## Development without hardware
 

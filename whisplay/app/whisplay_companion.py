@@ -436,7 +436,7 @@ class App:
         wait_for_socket(self.args.stream_socket, self.args.ready_timeout_s,
                         on_wait=lambda: self.ui.boot("the speech model is stretching..."))
         self.mic = Mic(self.args.device, self.args.arecord_cmd)
-        log("ready", device=self.args.device, socket=self.args.stream_socket,
+        log("ready", device=self.mic.device, socket=self.args.stream_socket,
             companion=self.companion.form_name() if self.companion.active else None)
 
         if self.args.script:

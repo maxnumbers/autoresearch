@@ -1,0 +1,14 @@
+[Unit]
+Description=Whisplay audio setup (detect codec, shared mic via dsnoop)
+# Card indices can shift between boots (especially with USB audio), so this
+# re-detects and rewrites /etc/asound.conf before anything opens the mic.
+After=sound.target systemd-modules-load.service
+Before=a733-nemotron1120-streaming.service whisplay-companion.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/root/whisplay-companion/setup/setup_audio.sh apply
+
+[Install]
+WantedBy=multi-user.target
