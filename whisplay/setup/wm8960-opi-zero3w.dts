@@ -1,0 +1,147 @@
+/*
+ * WM8960 Sound Card Device Tree Overlay - Orange Pi Zero 3W (Allwinner A733)
+ *
+ * Adapted from PiSugar's wm8960-cubie-a7z.dts for the Orange Pi Zero 3W
+ * header routing.  Differences vs the Radxa Cubie A7Z:
+ *
+ *   - The Whisplay HAT's I2C control bus lands on TWI0 here:
+ *       PIN_3 (SDA) -> TWI0_SDA (PB3), PIN_5 (SCL) -> TWI0_SCK (PB2)
+ *     (on the Cubie A7Z those header pins carry TWI7/PJ22-PJ23).
+ *
+ *   - PB4 is NOT claimed.  On the Cubie A7Z PB4 reaches header pin 36 and
+ *     is used as I2S0_MCLK; on the Orange Pi Zero 3W PB4 is header pin 7 —
+ *     the HAT's LCD RESET line — so muxing it to i2s0_mclk would clobber
+ *     the display.  The HAT's WM8960 has an onboard 24 MHz master clock
+ *     (see PiSugar's Raspberry Pi overlay, where the host never supplies
+ *     MCLK either); the fixed-clock node below tells the codec driver so
+ *     its PLL math is right.
+ *
+ *   - The I2S0 data pins are identical on both boards:
+ *       PIN_12 (BCLK) -> I2S0_BCLK (PB5)
+ *       PIN_35 (LRCK) -> I2S0_LRCK (PB6)
+ *       PIN_38 (DIN)  -> I2S0_DIN0 (PB8)
+ *       PIN_40 (DOUT) -> I2S0_DOUT0 (PB7)
+ *
+ * Note: TWI0 must be enabled separately (overlay or base dtb).
+ *
+ * Compile:
+ *   dtc -@ -I dts -O dtb -o wm8960-opi-zero3w.dtbo wm8960-opi-zero3w.dts
+ */
+
+/dts-v1/;
+/plugin/;
+
+/{
+	metadata {
+		title = "Enable WM8960 Sound Card for WhisPlay HAT (OPi Zero 3W)";
+		compatible = "allwinner,a733";
+		category = "misc";
+		exclusive = "i2s0_plat", "i2s0_mach", "PB5", "PB6", "PB8", "PB7";
+		description = "Enable WM8960 sound card for WhisPlay HAT on Orange Pi Zero 3W.
+I2S0 pins: pin_12(bclk PB5), pin_35(lrck PB6), pin_38(din0 PB8), pin_40(dout0 PB7).
+WM8960 codec on TWI0 (pin_3 SDA PB3, pin_5 SCL PB2) at address 0x1a.
+PB4 (header pin 7, HAT LCD reset) is deliberately left alone; the HAT
+supplies its own 24MHz MCLK.
+";
+	};
+
+	wm8960_mclk: wm8960-mclk {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <24000000>;
+		clock-output-names = "wm8960-mclk";
+	};
+};
+
+/* Add WM8960 codec on TWI0 I2C bus */
+&twi0 {
+	#address-cells = <1>;
+	#size-cells = <0>;
+	status = "okay";
+
+	wm8960: wm8960@1a {
+		#sound-dai-cells = <0>;
+		compatible = "wlf,wm8960";
+		reg = <0x1a>;
+		clocks = <&wm8960_mclk>;
+		clock-names = "mclk";
+		wlf,shared-lrclk;
+		status = "okay";
+	};
+};
+
+/* I2S0 pin configuration (no MCLK pin — see header comment) */
+&pio {
+	i2s0_pins_b: i2s0@1 {
+		pins = "PB5";
+		function = "i2s0_bclk";
+		allwinner,drive = <1>;
+		bias-disable;
+	};
+
+	i2s0_pins_c: i2s0@2 {
+		pins = "PB6";
+		function = "i2s0_lrck";
+		allwinner,drive = <1>;
+		bias-disable;
+	};
+
+	i2s0_pins_d: i2s0@3 {
+		pins = "PB8";
+		function = "i2s0_din0";
+		allwinner,drive = <1>;
+		bias-pull-down;
+	};
+
+	i2s0_pins_e: i2s0@4 {
+		pins = "PB7";
+		function = "i2s0_dout0";
+		allwinner,drive = <1>;
+		bias-pull-down;
+	};
+
+	i2s0_pins_f: i2s0@5 {
+		pins = "PB5", "PB6", "PB8", "PB7";
+		function = "io_disabled";
+		allwinner,drive = <1>;
+		bias-disable;
+	};
+};
+
+/* Enable I2S0 platform driver with pin mux */
+&i2s0_plat {
+	tdm-num = <0>;
+	tx-pin = <0>;
+	rx-pin = <0>;
+
+	tx-hub-en;
+	rx-sync-en;
+
+	pinctrl-used;
+	pinctrl-names = "default", "sleep";
+	pinctrl-0 = <&i2s0_pins_b &i2s0_pins_c &i2s0_pins_d &i2s0_pins_e>;
+	pinctrl-1 = <&i2s0_pins_f>;
+
+	status = "okay";
+};
+
+/* Configure I2S0 machine driver with WM8960 codec */
+&i2s0_mach {
+	soundcard-mach,format = "i2s";
+	soundcard-mach,frame-master = <&i2s0_cpu>;
+	soundcard-mach,bitclock-master = <&i2s0_cpu>;
+	soundcard-mach,name = "wm8960-soundcard";
+	soundcard-mach,slot-num = <2>;
+	soundcard-mach,slot-width = <32>;
+	status = "okay";
+
+	i2s0_cpu: soundcard-mach,cpu {
+		sound-dai = <&i2s0_plat>;
+		soundcard-mach,pll-fs = <1>;
+		soundcard-mach,mclk-fs = <256>;
+	};
+
+	i2s0_codec: soundcard-mach,codec {
+		sound-dai = <&wm8960>;
+	};
+};
