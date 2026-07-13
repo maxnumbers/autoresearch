@@ -85,6 +85,45 @@ class LCD:
                 pass
 
 
+class RGBLed:
+    """Whisplay HAT RGB status LED as plain on/off GPIO channels.
+
+    spec is "chip:line" for R,G,B.  Orange Pi Zero 3W default "0:96,1:3,1:2"
+    (header pins 22/18/16 -> PD0, PL3, PL2; PL pins live on gpiochip1).
+    No PWM — each channel switches at mid-brightness, which is plenty for a
+    status light and costs zero CPU.
+    """
+
+    def __init__(self, spec: str):
+        self._chips = {}
+        self.lines = []
+        for part in spec.split(","):
+            c, l = part.strip().split(":")
+            chip = self._chips.get(c)
+            if chip is None:
+                chip = self._chips[c] = gpiod.Chip(f"gpiochip{c}")
+            line = chip.get_line(int(l))
+            line.request(consumer="companion-rgb", type=gpiod.LINE_REQ_DIR_OUT,
+                         default_vals=[0])
+            self.lines.append(line)
+
+    def set(self, rgb):
+        for line, v in zip(self.lines, rgb):
+            line.set_value(1 if v >= 96 else 0)
+
+    def close(self):
+        for line in self.lines:
+            try:
+                line.release()
+            except Exception:
+                pass
+        for chip in self._chips.values():
+            try:
+                chip.close()
+            except Exception:
+                pass
+
+
 class Button:
     """Optional now — every function has a voice path — but kept as a fallback."""
 

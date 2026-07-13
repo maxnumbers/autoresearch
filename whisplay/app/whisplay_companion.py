@@ -32,7 +32,7 @@ from companion import species
 from companion.asr import SegmentStream, wait_for_socket
 from companion.audio import Mic, PreRoll, SpeechGate
 from companion.daemon_client import DEFAULT_SOCKET, DaemonClient
-from companion.hw import HAVE_HW, LCD, Button
+from companion.hw import HAVE_HW, LCD, Button, RGBLed
 from companion.state import Companion
 from companion.store import Store
 from companion.textproc import PhraseSpotter, TranscriptBuilder, find_phrase, parse_command
@@ -108,6 +108,12 @@ class App:
                 self.button = Button(args.button_gpiochip, args.button_line)
             except Exception as e:
                 log("button_unavailable", error=str(e))  # expected on flaky power
+        self.rgb = None
+        if not self.daemon and HAVE_HW and args.rgb_lines:
+            try:
+                self.rgb = RGBLed(args.rgb_lines)
+            except Exception as e:
+                log("rgb_unavailable", error=str(e))
         self.store = Store(args.db, args.notes_dir)
         self.companion = Companion(Path(args.workdir) / "companion.json")
         self.ble = BLEKeyboard(args.addr, args.ble_delay_s, enabled=not args.no_ble)
@@ -146,6 +152,12 @@ class App:
     def _led(self, rgb, fade_ms: int = 200):
         if self.daemon:
             self.daemon.led(rgb, duration_ms=fade_ms)
+        elif self.rgb:
+            try:
+                self.rgb.set(rgb)
+            except Exception as e:
+                log("rgb_error", error=str(e))
+                self.rgb = None
 
     def _daemon_housekeeping(self):
         """React to daemon-side control events (quad-click exit, app switch)."""
@@ -537,7 +549,7 @@ class App:
 
     def close(self):
         seen = set()
-        for obj in (self.mic, self.button, self.lcd):  # button may BE the daemon
+        for obj in (self.mic, self.button, self.rgb, self.lcd):  # button may BE the daemon
             try:
                 if obj and id(obj) not in seen:
                     seen.add(id(obj))
@@ -586,6 +598,9 @@ def main():
     ap.add_argument("--spi-speed", type=int, default=24000000)
     ap.add_argument("--button-gpiochip", default="gpiochip0")
     ap.add_argument("--button-line", type=int, default=32)
+    ap.add_argument("--rgb-lines", default="0:96,1:3,1:2",
+                    help="HAT RGB LED as chip:line for R,G,B (Orange Pi Zero 3W"
+                         " default: PD0,PL3,PL2). Empty string disables.")
     args = ap.parse_args()
     app = App(args)
 

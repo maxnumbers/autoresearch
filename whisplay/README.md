@@ -118,20 +118,55 @@ Install the daemon from the PiSugar repo
 
 ## Audio drivers on A733 boards (one command)
 
-If `arecord -l` shows no cards, the HAT's WM8960 codec drivers aren't set
-up. On A733 boards (Radxa Cubie A7Z and friends), run:
+If `arecord -l` shows no cards, the HAT's codec drivers aren't set up. Run:
 
 ```bash
 sudo bash setup/install_audio_a733.sh
 sudo reboot   # overlays only take effect after a reboot
 ```
 
-It clones PiSugar/Whisplay and runs their official A733 installer — TWI7 +
-I2S0 device-tree overlays, the compiled `wm8960-cubie-a7z.dtbo`, the
-`snd-soc-wm8960` kernel module, mixer defaults, and their `wm8960-fix`
-boot service — then layers the shared dsnoop/dmix config below on top.
-Heads-up: the A733's I2S clock only supports the 48 kHz family
-(8/16/32/48 kHz); 44.1 kHz will distort, so everything here sticks to 48k.
+The script reads `/proc/device-tree/model` and picks the right path:
+
+- **Orange Pi Zero 3W** → `setup/install_audio_opi_zero3w.sh`, built for
+  this board's header routing (see table below), plus a patch that adds
+  Orange Pi Zero 3W support to PiSugar's runtime so **whisplay-daemon (the
+  settings service) runs on this board too** (upstream only knows
+  Raspberry Pi and Radxa and refuses to start otherwise).
+- **Radxa Cubie A7Z** → PiSugar's official installer, unchanged.
+
+Both finish with the shared dsnoop/dmix config below. Heads-up: the A733's
+I2S clock only supports the 48 kHz family (8/16/32/48 kHz); 44.1 kHz will
+distort, so everything here sticks to 48k.
+
+### Orange Pi Zero 3W pin mapping (why the stock installer doesn't work)
+
+PiSugar's A733 support targets the Radxa Cubie A7Z, which routes different
+SoC pads to the 40-pin header than the Orange Pi Zero 3W:
+
+| HAT signal        | header pin | Cubie A7Z    | Orange Pi Zero 3W       |
+| ----------------- | ---------- | ------------ | ----------------------- |
+| codec I2C SDA/SCL | 3 / 5      | TWI7 (PJ22/23)| **TWI0** (PB3/PB2)     |
+| I2S BCLK          | 12         | PB5          | PB5 (same)              |
+| I2S LRCK          | 35         | PB6          | PB6 (same)              |
+| I2S DIN / DOUT    | 38 / 40    | PB8 / PB7    | PB8 / PB7 (same)        |
+| MCLK              | 36         | PB4          | PD2 — no i2s function; and **PB4 here is header pin 7 = the HAT's LCD reset**, so it must never be claimed |
+| LCD               | SPI0 pos.  | SPI1         | **SPI3** (`/dev/spidev3.0`) |
+| DC / RST / BL / button | 13/7/15/11 | —       | PB1(33) / PB4(36) / PE11(139) / PB0(32) on gpiochip0 |
+| RGB LED R/G/B     | 22/18/16   | —            | PD0(0:96) / PL3(1:3) / PL2(1:2) |
+
+So `setup/wm8960-opi-zero3w.dts` binds the WM8960 on **TWI0**, keeps the
+identical I2S0 data pins, deliberately leaves PB4 alone, and describes the
+HAT's onboard 24 MHz master clock so the codec's PLL is set up correctly
+(the HAT self-clocks — PiSugar's Raspberry Pi overlay proves no host MCLK
+is needed). The installer also detects which codec revision your HAT
+carries (WM8960 at 0x1a vs the newer ES8389 at 0x10 — ES8389 on A733 would
+need PiSugar's driver ported, and the installer says so explicitly instead
+of failing silently).
+
+The companion app's direct-mode defaults (SPI3, DC=33, RST=36, BL=139,
+button=32) already match this board, and in direct mode the HAT's RGB LED
+works as a status light too (`--rgb-lines 0:96,1:3,1:2`, the Zero 3W
+default).
 
 ## Audio on the Orange Pi Zero 3W (A733)
 
